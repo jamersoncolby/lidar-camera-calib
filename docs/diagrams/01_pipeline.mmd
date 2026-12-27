@@ -12,8 +12,8 @@ flowchart TB
 
   subgraph W3["W3: make the LiDAR scan trustworthy"]
     CPT["ComputePointTimes<br/>azimuth → per-point time<br/>D2-1 ✅"]
-    DSK["DeskewScan<br/>move every point to the t_ref pose<br/>D2-3"]
-    PFR["Plane-fit residual<br/>flat patch RMS, before vs after<br/>W3-D3"]
+    DSK["DeskewScan<br/>move every point to the t_ref pose<br/>D2-3 ✅"]
+    PFR["Plane-fit residual<br/>stacked scans, 0.5 m cubes, raw vs deskewed<br/>W3-D3 ✅"]
   end
 
   subgraph W4["W4: find the LiDAR→camera transform"]

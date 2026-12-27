@@ -36,6 +36,7 @@ set(CALIB_WARNINGS -Wall -Wextra -Wpedantic -Werror)
 # ---------------------------------------------------------------------------
 add_library(calib_core STATIC
     src/deskew.cpp
+    src/plane_fit.cpp
 )
 target_include_directories(calib_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 # PUBLIC: deskew.hpp includes ekf_core headers, so anything using calib_core needs them too.
@@ -51,6 +52,18 @@ if(ENABLE_SANITIZERS AND CMAKE_BUILD_TYPE STREQUAL "Debug")
 endif()
 
 # ---------------------------------------------------------------------------
+# Applications: all KITTI file I/O lives here, never in calib_core
+# ---------------------------------------------------------------------------
+# deskew_eval: stacks consecutive KITTI scans and reports the mean local plane-fit residual
+# raw vs deskewed (W3-D3).
+add_executable(deskew_eval
+    apps/deskew_eval.cpp
+    apps/kitti.cpp
+)
+target_link_libraries(deskew_eval PRIVATE calib_core)
+target_compile_options(deskew_eval PRIVATE ${CALIB_WARNINGS})
+
+# ---------------------------------------------------------------------------
 # Unit tests
 # ---------------------------------------------------------------------------
 if(BUILD_TESTING)
@@ -60,6 +73,7 @@ if(BUILD_TESTING)
     add_executable(test_calib
         tests/test_smoke.cpp
         tests/test_deskew.cpp
+        tests/test_plane_fit.cpp
     )
     target_link_libraries(test_calib PRIVATE calib_core GTest::gtest_main)
     target_compile_options(test_calib PRIVATE ${CALIB_WARNINGS})

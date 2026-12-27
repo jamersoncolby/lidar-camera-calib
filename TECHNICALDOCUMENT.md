@@ -1,6 +1,6 @@
 # lidar-camera-calib: Technical Document
 
-**Version:** pre-v0.1.0 (Phase 2, W3 in progress) · **Last updated:** Dec 27, 2026
+**Version:** pre-v0.1.0 (Phase 2, W3 complete) · **Last updated:** Dec 27, 2026
 
 This document explains the whole project: the problem it solves, the pipeline from raw KITTI data to a calibrated LiDAR–camera pair, the coordinate frames, the deskew maths, how results are validated, the toolchain, and the current status.
 
@@ -74,9 +74,9 @@ This repo builds, in C++17, a **targetless** extrinsic calibration pipeline: it 
 
 | Sensor | Rate | Data | Notes |
 |---|---|---|---|
-| Velodyne HDL-64E | ~10 Hz | `velodyne_points/data/*.bin`: float32 `x, y, z, reflectance` per point, ~120k points/scan | 64 lasers stacked over ~27° vertical; the head spins a full 360° horizontally. Per-scan `timestamps_start.txt` / `timestamps_end.txt`; **no per-point times** |
+| Velodyne HDL-64E | ~10 Hz | `velodyne_points/data/*.bin`: float32 `x, y, z, reflectance` per point, ~120k points/scan | 64 lasers stacked over ~27° vertical; the head spins a full 360° horizontally. Per-scan `timestamps_start.txt` / `timestamps_end.txt` (back to back, no gap; `timestamps.txt` is exactly mid-sweep); **no per-point times**. Raw scans are **not** motion-compensated (devkit readme). Points are stored as 64 laser rings of ~2,030 points, each ring ordered 0°→360° |
 | OXTS RT3003 GPS/IMU | 10 Hz (synced) | `oxts/data/*.txt`: lat/lon/alt, roll/pitch/yaw, velocities, accelerations | Source of the car pose `T_world_body(t)` |
-| Cameras (2 gray, 2 colour) | 10 Hz | `image_0x/data/*.png` | Triggered when the LiDAR faces forward (KITTI paper) |
+| Cameras (2 gray, 2 colour) | 10 Hz | `image_0x/data/*.png` | Triggered when the LiDAR faces forward (devkit readme) |
 | Calibration | — | `calib_imu_to_velo.txt`, `calib_velo_to_cam.txt`, `calib_cam_to_cam.txt` | `velo_to_cam` is the ground truth for O2 |
 
 **Measured scan duration (drive 0005, all 154 scans):** min 0.1023 s, max 0.1041 s, mean 0.1033 s, i.e. ~9.7 Hz rather than exactly 10 Hz. The code therefore uses each scan's own `t_end − t_start`, never a hard-coded 0.1 s. Hard-coding would put the last points ~3 ms off (≈ 5 cm at 15 m/s), the same size as the effect being removed.
@@ -145,7 +145,7 @@ The head turns at a constant rate, one revolution per scan, so the angle travell
 | just left of behind | π − 0.01 | 0.01 | 0.01 | ≈ 0 | ≈ 0.000 s |
 | just right of behind | −π + 0.01 | 2π − 0.01 | 2π − 0.01 | ≈ 1 | ≈ 0.100 s |
 
-The seam angle and spin direction are `SweepConfig` parameters, so the function is correct for any sensor. KITTI's actual values are still to be confirmed ([§10](#10-status-open-questions-and-next-steps)).
+The seam angle and spin direction are `SweepConfig` parameters, so the function is correct for any sensor. For KITTI, the data favours exactly this example's setting, **clockwise from behind** (`start = π`, `clockwise = true`); see [§6.3](#63-which-timing-model-is-right).
 
 ### 5.3 Moving every point to one time (`DeskewScan`, D2-3)
 
@@ -188,7 +188,7 @@ Both modify `points` in place, return `ekf_core::Status`, never throw, and leave
 
 ### 6.1 Unit tests (synthetic, exact answers)
 
-[tests/test_deskew.cpp](tests/test_deskew.cpp) and [tests/test_smoke.cpp](tests/test_smoke.cpp), run under ASan/UBSan in CI.
+[tests/test_smoke.cpp](tests/test_smoke.cpp), [tests/test_deskew.cpp](tests/test_deskew.cpp) and [tests/test_plane_fit.cpp](tests/test_plane_fit.cpp), run under ASan/UBSan in CI.
 
 | # | Test | Checks |
 |---|---|---|
@@ -202,23 +202,75 @@ Both modify `points` in place, return `ekf_core::Status`, never throw, and leave
 | 8 | `RejectsInvalidScanTimesWithoutTouchingPoints` | Zero-length, reversed, NaN, Inf scan times |
 | 9 | `RejectsNonFinitePointWithoutTouchingOthers` | One NaN point rejects the whole scan |
 
-**Status:** 9/9 pass (Debug + sanitizers, Dec 27).
+| 10 | `StationaryCarLeavesPointsUnchanged` | No motion → no change; times become `t_ref` |
+| 11 | `MovesEveryPointToTheReferencePose` | Wall 20 m ahead sampled while driving 15 m/s and turning 0.5 rad/s, non-identity mount. Raw error > 1 m; after deskew < 1e-9 m |
+| 12 | `PointAtReferenceTimeDoesNotMove` | A point measured at `t_ref` stays put |
+| 13 | `EmptyScanIsOk` (deskew) | No points, valid `t_ref` → `kOk` |
+| 14 | `RejectsReferenceTimeOutsideHistory` | `t_ref` before / after / NaN → rejected, scan untouched |
+| 15 | `RejectsBadPointTimeWithoutTouchingOthers` | Last point bad → earlier points still untouched (proves the pre-check pass) |
+| 16 | `RejectsEmptyHistory` | No poses → rejected |
+| 17 | `HorizontalPlaneHasZeroResidual` | Normal ±z, centroid, RMS 0 |
+| 18 | `TiltedPlaneRecoversNormal` | Normal (1,1,1)/√3 |
+| 19 | `VerticalWallRecoversNormal` | Normal ±x |
+| 20 | `CheckerboardOffsetsGiveKnownRms` | ±3 cm checkerboard → RMS exactly 3 cm |
+| 21 | `AccurateFarFromOrigin` | Plane at 10⁵ m stays accurate (centring first) |
+| 22 | `RejectsFewerThanThreePoints` | 0, 1, 2 points → rejected |
+| 23 | `RejectsNonFinitePoint` | NaN / Inf → rejected |
+| 24 | `RejectsCollinearAndCoincidentPoints` | No unique plane → `kNumericalInstability` |
 
-**Planned for D2-4 (`DeskewScan`):**
-- known motion past a known wall: skewed before, residual ≈ 0 after;
-- identity case: a stationary car leaves the points unchanged;
-- rejection cases: `t_ref` or a point time outside the pose range, and NaN time, with the scan untouched.
+**Status:** 24/24 pass (Debug + sanitizers, Dec 27). Two bugs were caught along the way, both in test code: comparing NaN with NaN (always false, so "unchanged NaN" needs `std::isnan`), and a brace list mixing `T*` and `const T*`.
 
-### 6.2 Real-data metric: plane-fit residual (W3-D3)
+### 6.2 Real-data metric: stacked-scan plane residual (W3-D3)
 
-1. **Pick a flat patch** in the scan (a box region on a wall or facade, or the road).
-2. **Fit a least-squares plane.** Subtract the centroid; the plane normal is the eigenvector of the 3×3 point covariance with the smallest eigenvalue (`Eigen::SelfAdjointEigenSolver`, no inversion).
-3. **Report the RMS point-to-plane distance**, i.e. how "thick" the surface looks.
-4. **Compare raw vs deskewed** on the same patch, on drives 0001 and 0005.
+**Why not a single patch in a single scan.** Within one scan, the points on any one wall are measured within a few milliseconds of each other, so the wall stays almost flat even without deskew. The distortion shows up where points from *different* times overlap. So the metric stacks several consecutive scans into the world frame and measures how thick the surfaces look:
+
+1. **Stack N = 5 consecutive scans** in the world frame:
+   - **raw:** every point of a scan placed with one pose (the scan's mid time);
+   - **deskewed:** each point first moved through the pose at its own time (`ComputePointTimes` + `DeskewScan`), then placed the same way.
+2. **Cut the stacked cloud into 0.5 m cubes.** Points 3–40 m from the sensor only (drops the car itself and sparse far returns).
+3. **In every cube with ≥ 20 points, fit a plane** (`FitPlane`: centroid, 3×3 covariance, eigenvector of the smallest eigenvalue via `Eigen::SelfAdjointEigenSolver`, no inversion) and take the RMS point-to-plane distance.
+4. **Report the mean and median over all cubes.** Lower = thinner, crisper surfaces. The median is less sensitive to vegetation and other non-planar cubes.
+
+This generalises the roadmap's "known ground/wall patch" to *every* flat patch, with no hand-picking. Tool: [apps/deskew_eval.cpp](apps/deskew_eval.cpp).
 
 **Done when:** deskewed residual < raw residual on every tested drive.
 
-**Choosing the patch matters.** Deskew corrects displacement *along the direction the car moved* during the sweep. For straight driving on flat road, that displacement is horizontal, so it slides ground points along the ground without making the ground look thicker, and a road patch may barely change. Surfaces facing the direction of travel (walls and facades ahead or behind, especially near the seam) and segments with turning show the effect clearly. Patch selection will be checked on real scans before results are recorded.
+### 6.3 Which timing model is right?
+
+The sources disagree:
+- the devkit readme says the scanner "rotates in counter-clockwise direction", and every ring in the `.bin` files runs 0°→360°: that suggests **counter-clockwise from the front**;
+- the readme also says cameras fire when the laser faces forward, and `timestamps.txt` is exactly mid-sweep: that puts forward mid-scan and the seam **behind** the car.
+
+`deskew_eval` runs all four combinations (seam at 0 or π, either direction), and the data decides. A Python prototype first showed **clockwise from behind** beating raw in 6 of 6 windows, and the C++ tool reproduces the prototype's numbers to 0.01 cm. Counter-clockwise from the front was *worse* than raw in 5 of 6. The readme's "counter-clockwise" is most likely stated in a different viewing or axis convention; the file's ring order is probably a re-sort by KITTI's converter rather than firing order.
+
+Results: [§6.4](#64-results).
+
+### 6.4 Results
+
+Stacked-scan plane residual, 5 consecutive scans, 0.5 m cubes with ≥ 20 points, points 3–40 m. Release build, Dec 27 2026. Values in cm; **lower is crisper**.
+
+| Drive | Scans | Raw mean / median | Deskewed (cw, seam behind) mean / median | Median change |
+|---|---|---|---|---|
+| 0001 (9.7 m/s, straight) | 1–5 | 2.29 / 1.43 | **2.24 / 1.28** | **−10.5%** |
+| 0001 | 40–44 | 2.18 / 1.36 | **2.16 / 1.31** | **−3.7%** |
+| 0005 (4.5 m/s, turning ≤ 14°/s) | 1–5 | 2.90 / 2.16 | **2.85 / 1.98** | **−8.3%** |
+| 0005 | 40–44 | 2.90 / 2.26 | **2.67 / 1.88** | **−16.8%** |
+
+All four timing models, median residual (cm):
+
+| Drive / scans | raw | ccw, front | ccw, behind | cw, front | **cw, behind** |
+|---|---|---|---|---|---|
+| 0001 / 1–5 | 1.43 | 1.49 | 1.60 | 1.57 | **1.28** |
+| 0001 / 40–44 | 1.36 | 1.38 | 1.40 | 1.35 | **1.31** |
+| 0005 / 1–5 | 2.16 | 2.40 | 2.43 | 2.65 | **1.98** |
+| 0005 / 40–44 | 2.26 | 2.15 | 2.67 | 2.57 | **1.88** |
+
+**Reading the results:**
+- **Deskew helps on every tested drive and window** (W3 "done when" met), by 4–17% in median residual.
+- **Only one timing model wins everywhere.** The three wrong models are mostly *worse* than raw, which is what moving points with the wrong times should do. That contrast is the evidence for "clockwise from behind".
+- **The biggest gain is on drive 0005 scans 40–44, which include turning.** Rotation during a sweep bends distant surfaces most, and that is exactly what deskew removes.
+- **The gains are modest in absolute terms** (≈ 1–4 mm in median) because these drives are slow and the synced OXTS poses are only 10 Hz ([§10](#known-limitations)).
+- **The C++ tool and an independent Python prototype agree to 0.01 cm** on every row, which cross-checks the loader, pose conversion, calibration inversion, deskew and plane fit.
 
 ---
 
@@ -244,12 +296,18 @@ Because `ekf_core` is not the top-level project here, its CLI, tests, install ru
 lidar-camera-calib/
 ├── CMakeLists.txt              FetchContent ekf_core; calib_core library; test_calib
 ├── include/calib_core/
-│   └── deskew.hpp              LidarPoint, SweepConfig, ComputePointTimes, DeskewScan
+│   ├── deskew.hpp              LidarPoint, SweepConfig, ComputePointTimes, DeskewScan
+│   └── plane_fit.hpp           PlaneFit, FitPlane
 ├── src/
-│   └── deskew.cpp              maths (no file I/O)
+│   ├── deskew.cpp              maths (no file I/O)
+│   └── plane_fit.cpp
+├── apps/
+│   ├── kitti.hpp, kitti.cpp    KITTI readers: timestamps, .bin scans, OXTS → poses, calib
+│   └── deskew_eval.cpp         W3-D3 evaluation tool (stacked-scan plane residual)
 ├── tests/
 │   ├── test_smoke.cpp          ekf_core link check
-│   └── test_deskew.cpp         ComputePointTimes (8), DeskewScan (planned)
+│   ├── test_deskew.cpp         ComputePointTimes (8), DeskewScan (7)
+│   └── test_plane_fit.cpp      FitPlane (8)
 ├── docker/Dockerfile           dev stage (Ubuntu 22.04, same toolchain as ekf-fusion-engine)
 ├── .devcontainer/              repo → /workspace, ~/datasets → /data
 ├── .github/workflows/ci.yml    build-and-test, lint
@@ -258,7 +316,7 @@ lidar-camera-calib/
 └── .clang-format, .clang-tidy, .gitignore, .dockerignore
 ```
 
-**Planned:** `apps/` for the KITTI loader and CLI (all file I/O lives there, never in `calib_core`), and `src/plane_fit.cpp`.
+All file I/O lives in `apps/`, never in `calib_core`. `OxtsToPoses` is a port of the devkit's `convertOxtsToPose.m`; `calib_imu_to_velo.txt` is `T_lidar_body`, so the tool inverts it (rigidly) to get `T_body_lidar`.
 
 ---
 
@@ -269,7 +327,11 @@ Commands (inside the Dev Container):
 ```bash
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DENABLE_SANITIZERS=ON && cmake --build build
 ctest --test-dir build --output-on-failure
-clang-format -i src/*.cpp include/calib_core/*.hpp tests/*.cpp
+clang-format -i src/*.cpp include/calib_core/*.hpp tests/*.cpp apps/*.cpp apps/*.hpp
+
+# Evaluation (Release is much faster than Debug + sanitizers)
+cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF && cmake --build build-release
+./build-release/deskew_eval /data/kitti/2011_09_26/2011_09_26_drive_0005_sync /data/kitti/2011_09_26 [first_scan] [num_scans] [voxel_m]
 ```
 
 **What is shared with `ekf-fusion-engine` and what differs:**
@@ -291,21 +353,28 @@ clang-format -i src/*.cpp include/calib_core/*.hpp tests/*.cpp
 | Deliverable | State |
 |---|---|
 | **W3-D1** Repo building in CI with `ekf_core` v0.2.0 via FetchContent | ✅ Done (CI green on `70a904e`) |
-| **W3-D2** Deskew module + unit test | D2-1 `ComputePointTimes` ✅ (9/9 tests); D2-3 `DeskewScan` in progress; D2-4 tests to follow |
-| **W3-D3** Plane-fit residual on ≥ 2 KITTI drives | Not started (needs the KITTI loader + OXTS → pose conversion) |
+| **W3-D2** Deskew module + unit test | ✅ Done: `ComputePointTimes`, `DeskewScan`, 16 tests |
+| **W3-D3** Plane-fit residual on ≥ 2 KITTI drives | ✅ Done: `FitPlane` (8 tests), KITTI loader, `deskew_eval`; results in [§6.4](#64-results) |
 
-### Open questions (to verify before W3-D3 uses real data)
+### Questions resolved on Dec 27
 
-1. **Are KITTI raw scans already motion-compensated?** If they are, raw-vs-deskewed differences on real data will be small, and W3-D3's comparison needs re-framing. To check in the KITTI raw devkit readme.
-2. **Seam angle and spin direction** of KITTI's HDL-64E scans. Expected seam behind the car (cameras trigger when the laser faces forward, i.e. mid-scan) and clockwise spin, but not yet confirmed.
-3. **Point ordering in the `.bin` files.** Not relied on (time comes from azimuth), but worth knowing for the loader.
-4. **OXTS → `T_world_body`.** Lat/lon/alt + roll/pitch/yaw to a local metric frame; the KITTI devkit uses a Mercator projection anchored at the first frame.
+| Question | Answer | How |
+|---|---|---|
+| Are raw scans motion-compensated? | No: the readme says to "untwist" them | devkit readme |
+| Seam and spin direction | Clockwise from behind (best of four models) | `deskew_eval`, [§6.3](#63-which-timing-model-is-right) |
+| Point order in `.bin` | 64 laser rings, each 0°→360°; not used for timing | data |
+| OXTS → `T_world_body` | Mercator x/y, altitude z, R = Rz·Ry·Rx, first frame = origin | devkit `convertOxtsToPose.m` |
+
+### Known limitations
+- **Synced OXTS is only 10 Hz,** so poses between samples are interpolated. KITTI's unsynced ("extract") data has 100 Hz OXTS and would sharpen the poses.
+- **Slow drives:** 0001 averages 9.7 m/s (≈ 1.0 m per sweep) and 0005 4.5 m/s (≈ 0.5 m, but turning up to 14°/s), so the achievable gain is modest. Faster drives would show a larger effect.
+- **Dynamic objects** (other cars, pedestrians) cannot be deskewed by the ego pose alone (devkit readme); they add noise to both raw and deskewed residuals.
 
 ### Next steps
-1. D2-3: complete `DeskewScan` (skeleton in place). D2-4: its synthetic tests.
-2. KITTI loader (`apps/`): `.bin` scans, timestamps, OXTS poses, `calib_imu_to_velo`.
-3. Plane fit + residual; record before/after for drives 0001 and 0005 in README `## Results`, with the KITTI citation.
-4. Tick W3 in the ROADMAP; Phase 2 exit (end of W5): deskew before/after GIF + convergence plot, tag `v0.1.0`.
+1. W4-D1: extrinsic optimizer CLI (`T_camera_lidar` from a perturbed start).
+2. W4-D2: RANSAC filtering + temporal offset estimate.
+3. Optional: rerun `deskew_eval` with 100 Hz OXTS from the unsynced data.
+4. Phase 2 exit (end of W5): deskew before/after GIF + convergence plot, tag `v0.1.0`.
 
 ---
 
