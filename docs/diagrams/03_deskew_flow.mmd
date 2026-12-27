@@ -1,0 +1,21 @@
+flowchart TB
+  S["One scan<br/>points p_lidar, t_start, t_end"]
+  T["ComputePointTimes<br/>az = atan2(y, x)<br/>swept = wrap(start − az) for clockwise<br/>t_i = t_start + (swept / 2π)(t_end − t_start)"]
+  Q1["PoseHistory::Query(t_i)<br/>R_world_body(t_i), p_world_body(t_i)"]
+  Q2["PoseHistory::Query(t_ref)<br/>R_world_body(t_ref), p_world_body(t_ref)"]
+  subgraph X["DeskewScan, per point"]
+    direction TB
+    A1["p_body = T_body_lidar · p_lidar<br/>(lidar → body, at t_i)"]
+    A2["p_world = R(t_i) · p_body + p(t_i)<br/>(body at t_i → world)"]
+    A3["p_body_ref = R(t_ref)ᵀ · (p_world − p(t_ref))<br/>(world → body at t_ref)"]
+    A4["p_lidar = T_lidar_body · p_body_ref<br/>(body → lidar, at t_ref)"]
+    A1 --> A2 --> A3 --> A4
+  end
+  OUT["Deskewed scan<br/>all points as if measured at t_ref"]
+  G{{"Guards first<br/>non-finite time, or time outside PoseHistory range<br/>→ kInvalidMeasurement, no point changed"}}
+
+  S --> T --> G
+  G -->|"all OK"| X
+  Q1 --> A2
+  Q2 --> A3
+  X --> OUT

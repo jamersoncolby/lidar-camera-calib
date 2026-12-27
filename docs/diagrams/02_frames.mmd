@@ -1,0 +1,9 @@
+flowchart LR
+  W["<b>world</b><br/>fixed to the ground<br/>(first OXTS pose = origin)"]
+  B["<b>body</b><br/>OXTS GPS/IMU unit<br/>moves with the car"]
+  L["<b>lidar</b><br/>Velodyne head<br/>x fwd, y left, z up"]
+  C["<b>camera</b><br/>x right, y down, z fwd<br/>(optical frame)"]
+
+  W -- "T_world_body(t)<br/>from PoseHistory::Query(t)<br/>changes every instant" --> B
+  B -- "T_body_lidar<br/>fixed (calib_imu_to_velo)" --> L
+  L -- "T_camera_lidar<br/>fixed, <b>what W4 estimates</b><br/>(calib_velo_to_cam = truth)" --> C

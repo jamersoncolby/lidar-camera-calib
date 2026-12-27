@@ -1,0 +1,42 @@
+flowchart TB
+  subgraph IN["Inputs: KITTI raw (synced), mounted at /data/kitti"]
+    VEL[("Velodyne HDL-64E<br/>~120k points / scan, ~10 Hz<br/>scan start + end times")]
+    OXTS[("OXTS GPS/IMU<br/>car pose, 10 Hz")]
+    CAM[("Cameras<br/>images, 10 Hz")]
+    CAL[("Calib files<br/>imu→velo, velo→cam, cam→cam")]
+  end
+
+  subgraph P1["Phase 1 reuse: ekf_core v0.2.0 (FetchContent)"]
+    PH["PoseHistory<br/>Push / Query(t)<br/>lerp + slerp"]
+  end
+
+  subgraph W3["W3: make the LiDAR scan trustworthy"]
+    CPT["ComputePointTimes<br/>azimuth → per-point time<br/>D2-1 ✅"]
+    DSK["DeskewScan<br/>move every point to the t_ref pose<br/>D2-3"]
+    PFR["Plane-fit residual<br/>flat patch RMS, before vs after<br/>W3-D3"]
+  end
+
+  subgraph W4["W4: find the LiDAR→camera transform"]
+    RAN["RANSAC filter +<br/>temporal offset<br/>W4-D2"]
+    OPT["Extrinsic optimizer (SE(3))<br/>align LiDAR edges with image edges<br/>W4-D1"]
+    CMP["Compare vs KITTI published<br/>error in ° and cm<br/>W4-D3"]
+  end
+
+  subgraph W5["W5: use the calibration"]
+    GT["GT label exporter<br/>3D boxes → 2D labels + overlays<br/>W5-D1"]
+  end
+
+  P3[["Phase 3: trt-perception<br/>(trains / evaluates on these labels)"]]
+
+  OXTS --> PH
+  CAL -->|"T_body_lidar"| DSK
+  VEL --> CPT --> DSK
+  PH -->|"pose at t_i and t_ref"| DSK
+  DSK --> PFR
+  DSK --> RAN --> OPT
+  CAM --> OPT
+  CAL -->|"initial guess + truth"| CMP
+  OPT --> CMP
+  OPT -->|"T_camera_lidar"| GT
+  CAM --> GT
+  GT --> P3
