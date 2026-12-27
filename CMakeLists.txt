@@ -28,17 +28,27 @@ FetchContent_Declare(ekf_core
 )
 FetchContent_MakeAvailable(ekf_core)
 
-# ---------------------------------------------------------------------------
-# Project library (W3-D2 onward)
-# ---------------------------------------------------------------------------
-# calib_core will hold the deskew and plane-fit maths. It is added once the
-# first source file exists (W3-D2), e.g.:
-#   add_library(calib_core STATIC src/deskew.cpp)
-#   target_include_directories(calib_core PUBLIC include)
-#   target_link_libraries(calib_core PUBLIC ekf_core::ekf_core)
-
 # Strict warnings for every target this repo owns (not for fetched code).
 set(CALIB_WARNINGS -Wall -Wextra -Wpedantic -Werror)
+
+# ---------------------------------------------------------------------------
+# Project library: deskew and plane-fit maths (no file I/O here)
+# ---------------------------------------------------------------------------
+add_library(calib_core STATIC
+    src/deskew.cpp
+)
+target_include_directories(calib_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+# PUBLIC: deskew.hpp includes ekf_core headers, so anything using calib_core needs them too.
+target_link_libraries(calib_core PUBLIC ekf_core::ekf_core Eigen3::Eigen)
+target_compile_features(calib_core PUBLIC cxx_std_17)
+target_compile_options(calib_core PRIVATE ${CALIB_WARNINGS})
+
+# Sanitizers on calib_core itself (so bugs in the deskew maths are caught), PUBLIC so
+# every executable that links calib_core also links the sanitizer runtime.
+if(ENABLE_SANITIZERS AND CMAKE_BUILD_TYPE STREQUAL "Debug")
+    target_compile_options(calib_core PUBLIC -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(calib_core PUBLIC -fsanitize=address,undefined)
+endif()
 
 # ---------------------------------------------------------------------------
 # Unit tests
@@ -47,14 +57,12 @@ if(BUILD_TESTING)
     enable_testing()
     find_package(GTest REQUIRED)
 
-    add_executable(test_calib tests/test_smoke.cpp)
-    target_link_libraries(test_calib PRIVATE ekf_core::ekf_core GTest::gtest_main)
+    add_executable(test_calib
+        tests/test_smoke.cpp
+        tests/test_deskew.cpp
+    )
+    target_link_libraries(test_calib PRIVATE calib_core GTest::gtest_main)
     target_compile_options(test_calib PRIVATE ${CALIB_WARNINGS})
-
-    if(ENABLE_SANITIZERS AND CMAKE_BUILD_TYPE STREQUAL "Debug")
-        target_compile_options(test_calib PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
-        target_link_options(test_calib PRIVATE -fsanitize=address,undefined)
-    endif()
 
     include(GoogleTest)
     gtest_discover_tests(test_calib)
