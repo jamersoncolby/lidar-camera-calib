@@ -1,0 +1,65 @@
+name: C++17 Build & Sanitizer CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+
+# Packages every Ubuntu-container job needs (mirrors the `dev` stage of docker/Dockerfile).
+env:
+  APT_PACKAGES: >-
+    build-essential cmake ninja-build git ca-certificates libeigen3-dev libgtest-dev
+
+jobs:
+  # 1. Debug build with AddressSanitizer + UndefinedBehaviorSanitizer, then all unit tests.
+  #    Configure downloads ekf_core v0.2.0 (public tarball, hash-pinned in CMakeLists.txt).
+  build-and-test:
+    runs-on: ubuntu-22.04
+    container:
+      image: ubuntu:22.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends $APT_PACKAGES
+
+      - name: Configure & build (Debug + ASan/UBSan)
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DENABLE_SANITIZERS=ON
+          cmake --build build
+
+      - name: Run GoogleTest suite
+        run: ctest --test-dir build --output-on-failure
+
+  # 2. Formatting and static analysis.
+  lint:
+    runs-on: ubuntu-22.04
+    container:
+      image: ubuntu:22.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends $APT_PACKAGES clang-format clang-tidy
+
+      - name: clang-format (check only)
+        run: |
+          # Every .hpp/.cpp this repo owns; build folders (which hold fetched ekf_core) are skipped.
+          find . -path './build*' -prune -o \( -name '*.hpp' -o -name '*.cpp' \) -print0 \
+            | xargs -0 clang-format --dry-run --Werror
+
+      - name: clang-tidy
+        run: |
+          # No library sources until W3-D2; skip cleanly instead of failing on an empty glob.
+          if ! ls src/*.cpp >/dev/null 2>&1; then
+            echo "No src/*.cpp yet; skipping clang-tidy."
+            exit 0
+          fi
+          cmake -B build-tidy -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=OFF
+          clang-tidy -p build-tidy --quiet src/*.cpp $(ls apps/*.cpp 2>/dev/null)

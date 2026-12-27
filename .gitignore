@@ -1,0 +1,14 @@
+# Build output
+build/
+build-*/
+
+# Editor / tooling caches
+.cache/
+.vscode/
+.idea/
+.DS_Store
+
+# Data never lives in the repo (it is mounted at /data)
+*.bin
+*.mcap
+*.zip

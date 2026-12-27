@@ -1,0 +1,14 @@
+# Keep the Docker build context small: only sources a builder stage would need.
+.git
+.github
+.devcontainer
+.cache
+.vscode
+.idea
+.DS_Store
+build
+build-*
+docs
+*.bin
+*.mcap
+*.csv

@@ -1,0 +1,36 @@
+{
+  "name": "LiDAR-Camera Calib C++17 DevContainer",
+  "build": {
+    "dockerfile": "../docker/Dockerfile",
+    "context": "..",
+    "target": "dev"
+  },
+  "remoteUser": "devuser",
+  "workspaceFolder": "/workspace",
+  "workspaceMount": "source=${localWorkspaceFolder},target=/workspace,type=bind,consistency=cached",
+  // Datasets live outside the repo: ~/datasets on the Mac -> /data in the container.
+  // KITTI is therefore at /data/kitti. initializeCommand runs on the Mac before the
+  // container starts, so the mount source always exists.
+  "initializeCommand": "mkdir -p \"${localEnv:HOME}/datasets\"",
+  "mounts": [
+    "source=${localEnv:HOME}/datasets,target=/data,type=bind"
+  ],
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "llvm-vs-code-extensions.vscode-clangd",
+        "ms-vscode.cmake-tools",
+        "matepek.vscode-catch2-test-adapter"
+      ],
+      "settings": {
+        "cmake.configureOnOpen": false,
+        "cmake.generator": "Ninja",
+        "clangd.arguments": [
+          "--background-index",
+          "--clang-tidy",
+          "--header-insertion=never"
+        ]
+      }
+    }
+  }
+}
