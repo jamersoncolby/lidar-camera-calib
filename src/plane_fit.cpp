@@ -42,7 +42,7 @@ ekf_core::Status FitPlane(const std::vector<Eigen::Vector3d>& points, PlaneFit& 
   if (solver.info() != Eigen::Success) {
     return ekf_core::Status::kNumericalInstability;
   }
-  const Eigen::Vector3d lambda = solver.eigenvalues();  // lambda(0) <= lambda(1) <= lambda(2)
+  const Eigen::Vector3d& lambda = solver.eigenvalues();  // lambda(0) <= lambda(1) <= lambda(2)
   // Degenerate: all points identical (no spread at all) or on a line (two ~zero eigenvalues).
   if (lambda(2) <= 0.0 || lambda(1) <= 1e-12 * lambda(2)) {
     return ekf_core::Status::kNumericalInstability;

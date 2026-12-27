@@ -41,10 +41,12 @@ constexpr double kMinRangeM = 3.0;   // drop returns from the car itself
 constexpr double kMaxRangeM = 40.0;  // far returns are sparse and noisy
 constexpr std::size_t kMinPointsPerVoxel = 20;
 
+// Field order: 8-byte members first, then the bools, so the struct has minimal padding
+// (clang-analyzer-optin.performance.Padding).
 struct Config {
   const char* name;
-  bool deskew;
   double seam_rad;
+  bool deskew;
   bool clockwise;
 };
 
@@ -201,9 +203,10 @@ int main(int argc, char** argv) {
               skipped_poses);
 
   const Config configs[] = {
-      {"raw (one pose per scan)", false, 0.0, false}, {"deskew ccw, seam front", true, 0.0, false},
-      {"deskew ccw, seam back", true, kPi, false},    {"deskew cw,  seam front", true, 0.0, true},
-      {"deskew cw,  seam back", true, kPi, true},
+      // name, seam_rad, deskew, clockwise
+      {"raw (one pose per scan)", 0.0, false, false}, {"deskew ccw, seam front", 0.0, true, false},
+      {"deskew ccw, seam back", kPi, true, false},    {"deskew cw,  seam front", 0.0, true, true},
+      {"deskew cw,  seam back", kPi, true, true},
   };
 
   std::printf("%-26s %10s %8s %16s %18s\n", "config", "points", "voxels", "mean RMS [cm]",

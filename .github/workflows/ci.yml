@@ -56,7 +56,7 @@ jobs:
 
       - name: clang-tidy
         run: |
-          # No library sources until W3-D2; skip cleanly instead of failing on an empty glob.
+          # Skip cleanly if there are no library sources (avoids failing on an empty glob).
           if ! ls src/*.cpp >/dev/null 2>&1; then
             echo "No src/*.cpp yet; skipping clang-tidy."
             exit 0
